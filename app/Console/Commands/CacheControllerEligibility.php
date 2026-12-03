@@ -86,9 +86,11 @@ class CacheControllerEligibility extends Command
             }
             $last_transfer = $userTransfers->filter(function ($transfer) {
                 return !in_array($transfer->to, ['ZAE', 'ZZN', 'ZZI']) && $transfer->status === 1;
-            })->sortByDesc('created_at')->first();
+            })->sortByDesc('updated_at')->first();
             if ($last_transfer) {
-                $carbonDate = Carbon::createFromFormat('Y-m-d H:i:s', $last_transfer->created_at);
+                // The 90-day transfer rule counts from when the transfer was accepted
+                // (updated_at), not from when it was requested (created_at).
+                $carbonDate = Carbon::parse($last_transfer->updated_at ?? $last_transfer->created_at);
                 $controllerEligibility->last_transfer_date = $carbonDate->toDateString();
             }
             $lastFacilityExit = $userTransfers->filter(function ($transfer) {

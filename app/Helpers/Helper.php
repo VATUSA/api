@@ -8,6 +8,17 @@ use App\Facility;
 
 class Helper
 {
+    /**
+     * Whole days since a Y-m-d date string, or null when there is no date.
+     */
+    public static function daysSince($date)
+    {
+        if ($date === null) {
+            return null;
+        }
+        return \Carbon\Carbon::createFromFormat('Y-m-d', $date)->diffInDays(\Carbon\Carbon::now());
+    }
+
     public static function version()
     {
         $version = "VATUSA-";

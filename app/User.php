@@ -461,14 +461,26 @@ class User extends Model implements AuthenticatableContract, JWTSubject
         return $this->getKey();
     }
 
+    /**
+     * Most recent visiting-roster add (Y-m-d): the later of the live visits table and
+     * the eligibility cache, or null when there has never been one.
+     */
+    public function lastVisitDate($controllerEligibilityCache = null)
+    {
+        $dates = [];
+        $live = Visit::where('cid', $this->cid)->max('created_at');
+        if ($live !== null) {
+            $dates[] = Carbon::parse($live)->toDateString();
+        }
+        if ($controllerEligibilityCache !== null && $controllerEligibilityCache->last_visit_date !== null) {
+            $dates[] = Carbon::parse($controllerEligibilityCache->last_visit_date)->toDateString();
+        }
+
+        return empty($dates) ? null : max($dates);
+    }
+
     public function transferEligible(&$checks = null)
     {
-        function daysSince($date) {
-            if ($date === null) {
-                return null;
-            }
-            return Carbon::createFromFormat('Y-m-d', $date)->diffInDays(Carbon::now());
-        }
         if ($checks === null) {
             $checks = [];
         }
@@ -492,7 +504,7 @@ class User extends Model implements AuthenticatableContract, JWTSubject
         if ($controllerEligibilityCache !== null) {
             $checks['initial'] = $controllerEligibilityCache->is_initial_selection == 1;
 
-            $daysSinceFirstSelection = daysSince($controllerEligibilityCache->first_selection_date);
+            $daysSinceFirstSelection = Helper::daysSince($controllerEligibilityCache->first_selection_date);
             $checks['is_first'] = $daysSinceFirstSelection === null || $daysSinceFirstSelection < 30;
             $completedTransferCount = Transfer::where('cid', $this->cid)
                     ->where('status', 1)
@@ -500,15 +512,12 @@ class User extends Model implements AuthenticatableContract, JWTSubject
                     ->count();
             $checks['is_first'] = $completedTransferCount > 1 ? 0:1;
 
-            $daysSinceLastTransfer = daysSince($controllerEligibilityCache->last_transfer_date);
+            $daysSinceLastTransfer = Helper::daysSince($controllerEligibilityCache->last_transfer_date);
             $checks['90days'] = $daysSinceLastTransfer === null || $daysSinceLastTransfer >= 90;
             $checks['days'] = $daysSinceLastTransfer;
 
-            $daysSinceLastVisit = daysSince($controllerEligibilityCache->last_visit_date);
-            $checks['60days'] = $daysSinceLastVisit === null || $daysSinceLastVisit >= 60;
-            $checks['visitingDays'] = $daysSinceLastVisit;
 
-            $daysSinceLastPromotion = daysSince($controllerEligibilityCache->last_promotion_date);
+            $daysSinceLastPromotion = Helper::daysSince($controllerEligibilityCache->last_promotion_date);
             $checks['promo'] = $daysSinceLastPromotion === null || $daysSinceLastPromotion >= 90;
             $checks['promoDays'] = $daysSinceLastPromotion;
 
@@ -516,12 +525,21 @@ class User extends Model implements AuthenticatableContract, JWTSubject
             $checks['ratingHours'] = $controllerEligibilityCache->consolidation_hours;
 
             $target_competency_rating = ($this->rating > 5) ? 5 : (($this->rating == 1) ? 2 : $this->rating);
-            $daysSinceCompetency = daysSince($controllerEligibilityCache->competency_date);
+            $daysSinceCompetency = Helper::daysSince($controllerEligibilityCache->competency_date);
             $checks['needbasic'] =
                 $controllerEligibilityCache->competency_rating >= $target_competency_rating
                 && $daysSinceCompetency !== null
                 && $daysSinceCompetency < 180;
         }
+
+        // The 60-day visiting rule reads the visits table directly: the hourly cache
+        // missed visits added since its last run, letting a controller be added to two
+        // visiting rosters in the same hour. The cached date is still honoured because it
+        // remembers visits that were later removed.
+        $lastVisitDate = $this->lastVisitDate($controllerEligibilityCache);
+        $daysSinceLastVisit = Helper::daysSince($lastVisitDate);
+        $checks['60days'] = $daysSinceLastVisit === null || $daysSinceLastVisit >= 60;
+        $checks['visitingDays'] = $daysSinceLastVisit;
 
         if ($this->flag_homecontroller) {
             $checks['homecontroller'] = true;

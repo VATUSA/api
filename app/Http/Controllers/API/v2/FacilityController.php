@@ -675,7 +675,7 @@ class FacilityController extends APIController
      *     ),
      * @OA\Response(
      *         response="422",
-     *         description="User is already visiting this facility",
+     *         description="User is already visiting this facility, or is not eligible to visit (failed_checks lists the failing checks; VATUSA staff may pass override=1)",
      *         @OA\Schema(ref="#/components/schemas/error"),
      *         
      *     ),
@@ -740,6 +740,28 @@ class FacilityController extends APIController
             );
         }
 
+        // Visiting eligibility (60 days since last visit, S3+, home facility, hours,
+        // competency, 90 days since promotion). VATUSA staff may override with
+        // override=1 for policy exceptions; the override is logged.
+        $checks = [];
+        $user->transferEligible($checks);
+        $isVATUSAStaff = Auth::check() && RoleHelper::isVATUSAStaff(Auth::user());
+        $override = $isVATUSAStaff && $request->boolean('override');
+        if (!$checks['visiting'] && !$override) {
+            $failed = array_keys(array_filter([
+                '60days' => !$checks['60days'],
+                'hasRating' => !$checks['hasRating'],
+                'hasHome' => !$checks['hasHome'],
+                '50hrs' => !$checks['50hrs'],
+                'needbasic' => !$checks['needbasic'],
+                'promo' => !$checks['promo'],
+            ]));
+            return response()->api(array_merge(
+                generate_error("User is not eligible to visit"),
+                ['failed_checks' => $failed]
+            ), 422);
+        }
+
         if (!isTest()) {
             $visitor = new Visit();
             $visitor->cid = $user->cid;
@@ -748,7 +770,8 @@ class FacilityController extends APIController
 
             if (Auth::check()) {
                 log_action($user->cid, "User added to {$facility->id} visiting roster by " . Auth::user()->fullname()
-                    . " (" . Auth::user()->cid . ")");
+                    . " (" . Auth::user()->cid . ")"
+                    . (!$checks['visiting'] ? " with eligibility override" : ""));
             } else {
                 log_action($user->cid, "User added to {$facility->id} visiting roster");
             }
