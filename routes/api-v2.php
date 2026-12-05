@@ -66,6 +66,7 @@ Route::group(['prefix' => '/academy'], function () {
     Route::group(['middleware' => 'semiprivate'], function () {
         Route::get('transcript/{user}', 'AcademyController@getTranscript')->where('user', '[0-9]+');
         Route::post('enroll/{courseId}', 'AcademyController@postEnroll')->where('courseId', '[0-9]+');
+        Route::post('competency/{cid}/recheck', 'AcademyController@postCompetencyRecheck')->where('cid', '[0-9]+');
     });
 
     Route::get('identifiers', 'AcademyController@getIdentifiers');

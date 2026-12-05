@@ -15,6 +15,7 @@ use App\Mail\AcademyRatingCourseEnrolled;
 use App\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -278,5 +279,72 @@ class AcademyController extends APIController
 
 
         return response()->api($results);
+    }
+
+    /**
+     * @OA\Post(
+     *     path="/academy/competency/{cid}/recheck",
+     *     summary="Re-sync controller's Academy exam competencies from Moodle. [Key]",
+     *     description="Runs the moodle:competency sync for a single controller, regardless of website activity,
+     *     and returns the resulting promotion eligibility. Requires Key, Mentor, Instructor, or Senior Staff role.",
+     *     tags={"academy"}, security={"session", "jwt"},
+     *     @OA\Parameter(name="cid", in="path", required=true, @OA\Schema(type="integer"), description="Controller CID"),
+     *     @OA\Response(response="400", description="Malformed request", @OA\Schema(ref="#/components/schemas/error")),
+     *     @OA\Response(response="403", description="Forbidden", @OA\Schema(ref="#/components/schemas/error")),
+     *     @OA\Response(response="500", description="Moodle error", @OA\Schema(ref="#/components/schemas/error")),
+     *     @OA\Response(response="200", description="OK")
+     * )
+     *
+     * @param \Illuminate\Http\Request $request
+     * @param int                      $cid
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function postCompetencyRecheck(Request $request, int $cid): Response
+    {
+        $user = User::find($cid);
+        if (!$user || !$user->flag_homecontroller) {
+            return response()->api(generate_error("Invalid controller", true), 400);
+        }
+
+        $hasKey = AuthHelper::validApiKeyv2($request->input('apikey', null));
+        if (!$hasKey && !Auth::check()) {
+            return response()->forbidden();
+        }
+        if (!$hasKey
+            && !RoleHelper::isInstructor(Auth::user(), $user->facility)
+            && !RoleHelper::isSeniorStaff(Auth::user(), $user->facility)
+            && !RoleHelper::isMentor(Auth::user(), $user->facility)) {
+            return response()->forbidden();
+        }
+
+        $wasEligible = $user->promotion_eligible;
+
+        // The command echo()s progress straight to stdout; keep it out of the HTTP response.
+        ob_start();
+        try {
+            Artisan::call('moodle:competency', ['user' => $user->cid]);
+        } catch (\Throwable $e) {
+            return response()->api(
+                generate_error("Unable to check Academy competency. " . $e->getMessage(), true), 500
+            );
+        } finally {
+            ob_end_clean();
+        }
+
+        $user->unsetRelation('academyCompetencies');
+        $isEligible = $user->promotion_eligible;
+
+        if (!$wasEligible && $isEligible) {
+            log_action($user->cid, "Academy competency re-synced from Moodle by "
+                . ($hasKey ? "API key" : Auth::user()->fullname() . " (" . Auth::user()->cid . ")")
+                . "; now promotion eligible");
+        }
+
+        return response()->api([
+            'status'             => 'OK',
+            'promotion_eligible' => $isEligible,
+            'changed'            => !$wasEligible && $isEligible,
+        ]);
     }
 }

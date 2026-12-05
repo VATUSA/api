@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ControllerEligibilityCache;
 use App\User;
 use Carbon\Carbon;
+use Exception;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
