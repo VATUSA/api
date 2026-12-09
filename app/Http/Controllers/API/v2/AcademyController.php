@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\API\v2;
 
 
-use App\AcademyCourseEnrollment;
 use App\AcademyExamAssignment;
 use App\Action;
 use App\Classes\VATUSAMoodle;
@@ -14,7 +13,6 @@ use App\Helpers\Helper;
 use App\Helpers\RoleHelper;
 use App\Mail\AcademyRatingCourseEnrolled;
 use App\User;
-use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Artisan;
@@ -343,32 +341,10 @@ class AcademyController extends APIController
                 . "; now promotion eligible");
         }
 
-        // When still not eligible, surface the latest completed next-rating exam (if any) so
-        // staff can tell "never passed" apart from "passed, but outside the 180-day window".
-        $expiredPass = null;
-        if (!$isEligible) {
-            $latest = AcademyCourseEnrollment::where('cid', $user->cid)
-                ->where('status', AcademyCourseEnrollment::$STATUS_COMPLETED)
-                ->whereNotNull('passed_timestamp')
-                ->whereHas('course', fn($q) => $q->where('rating', $user->rating + 1))
-                ->with('course')
-                ->orderByDesc('passed_timestamp')
-                ->first();
-            if ($latest) {
-                $passed = Carbon::parse($latest->passed_timestamp);
-                $expiredPass = [
-                    'course'  => $latest->course->name,
-                    'passed'  => $passed->format('Y-m-d'),
-                    'expired' => $passed->copy()->addDays(180)->format('Y-m-d'),
-                ];
-            }
-        }
-
         return response()->api([
             'status'             => 'OK',
             'promotion_eligible' => $isEligible,
             'changed'            => !$wasEligible && $isEligible,
-            'expired_pass'       => $expiredPass,
         ]);
     }
 }

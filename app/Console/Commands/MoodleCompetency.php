@@ -113,12 +113,18 @@ class MoodleCompetency extends Command
                 }
             }
         }
-        // Only unexpired competencies are skipped above, so a controller whose last
-        // pass expired long ago is queried every run. Don't rewrite that same expired
-        // pass each time; it grants nothing.
-        if ($passedCourseId != null && $passedCarbon->copy()->addDays(180)->isFuture()) {
-            $this->storeControllerCompetency($cid, $rating, $passedCourseId, $passedCarbon);
+        if ($passedCourseId == null) {
+            return;
         }
+        // Rating exam passes don't expire for promotion, so record a pass of any age.
+        // (expiration_timestamp is only the 180-day window used for transfer/RCE checks.)
+        // Only unexpired competencies are skipped above, so a controller whose last pass
+        // is past that window is queried every run; don't rewrite the same pass each time.
+        $existing = AcademyCompetency::where('cid', $cid)->where('rating', $rating)->first();
+        if ($existing && !Carbon::parse($existing->completion_timestamp)->isBefore($passedCarbon->copy()->startOfMinute())) {
+            return;
+        }
+        $this->storeControllerCompetency($cid, $rating, $passedCourseId, $passedCarbon);
 
     }
 
