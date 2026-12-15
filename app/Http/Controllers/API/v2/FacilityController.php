@@ -559,8 +559,8 @@ class FacilityController extends APIController
         }
 
         $hasAPIKey = AuthHelper::validApiKeyv2($request->input('apikey', null), $id);
-        $isFacStaff = Auth::check() && RoleHelper::isFacilityStaff(Auth::user(), Auth::user()->facility);
-        $isSeniorStaff = Auth::check() && RoleHelper::isSeniorStaff(Auth::user(), Auth::user()->facility);
+        $isFacStaff = Auth::check() && RoleHelper::isFacilityStaff(Auth::user(), $id);
+        $isSeniorStaff = Auth::check() && RoleHelper::isSeniorStaff(Auth::user(), $id);
 
         $rosterArr = [];
 
@@ -655,6 +655,9 @@ class FacilityController extends APIController
      * @OA\Parameter(name="id", in="query", description="Facility IATA ID", required=true, @OA\Schema(type="string")),
      * @OA\Parameter(name="cid", in="query", description="CID of controller", required=true, @OA\Schema
      * (type="integer")),
+     * @OA\Parameter(name="checklist_override", in="formData", description="1 to add the controller even if they
+     * fail the visiting eligibility checklist. Allowed for the facility's ATM/DATM/WM, its API key, and VATUSA
+     * staff; the override and the failed checks are logged.", required=false, @OA\Schema(type="boolean")),
      * @OA\Response(
      *         response="401",
      *         description="Unauthorized",
@@ -675,7 +678,7 @@ class FacilityController extends APIController
      *     ),
      * @OA\Response(
      *         response="422",
-     *         description="User is already visiting this facility, or is not eligible to visit (failed_checks lists the failing checks; VATUSA staff may pass override=1)",
+     *         description="User is already visiting this facility, or is not eligible to visit (failed_checks/reasons list the failing checks; can_override says whether the caller may retry with checklist_override=1)",
      *         @OA\Schema(ref="#/components/schemas/error"),
      *         
      *     ),
@@ -701,7 +704,7 @@ class FacilityController extends APIController
         }
 
         $hasAPIKey = AuthHelper::validApiKeyv2($request->input('apikey', null), $id);
-        $isSeniorStaff = Auth::check() && RoleHelper::isSeniorStaff(Auth::user(), Auth::user()->facility,
+        $isSeniorStaff = Auth::check() && RoleHelper::isSeniorStaff(Auth::user(), $id,
                 false);
         $isWM = Auth::check() && RoleHelper::has(Auth::user(), $id, "WM");
 
@@ -741,13 +744,20 @@ class FacilityController extends APIController
         }
 
         // Visiting eligibility (60 days since last visit, S3+, home facility, hours,
-        // competency, 90 days since promotion). VATUSA staff may override with
-        // override=1 for policy exceptions; the override is logged.
+        // competency, 90 days since promotion). The facility's own staff (ATM/DATM/WM
+        // of this facility, or its API key) and VATUSA staff may add a controller who
+        // fails the checklist by passing checklist_override=1; `override=1` is kept as
+        // the original VATUSA-staff spelling. Overrides are logged with the failed checks.
         $checks = [];
         $user->transferEligible($checks);
         $isVATUSAStaff = Auth::check() && RoleHelper::isVATUSAStaff(Auth::user());
-        $override = $isVATUSAStaff && $request->boolean('override');
-        if (!$checks['visiting'] && !$override) {
+        $isTargetFacilityStaff = Auth::check() && (
+            RoleHelper::has(Auth::user(), $facility->id, ['ATM', 'DATM', 'WM']) || $isVATUSAStaff);
+        $canOverride = $hasAPIKey || $isTargetFacilityStaff;
+        $override = $canOverride
+            && ($request->boolean('checklist_override') || ($isVATUSAStaff && $request->boolean('override')));
+        $failed = [];
+        if (!$checks['visiting']) {
             $failed = array_keys(array_filter([
                 '60days' => !$checks['60days'],
                 'hasRating' => !$checks['hasRating'],
@@ -776,9 +786,11 @@ class FacilityController extends APIController
                 }
                 return $check;
             }, $failed);
+        }
+        if (!$checks['visiting'] && !$override) {
             return response()->api(array_merge(
                 generate_error("User is not eligible to visit: " . implode("; ", $reasons) . "."),
-                ['failed_checks' => $failed, 'reasons' => $reasons]
+                ['failed_checks' => $failed, 'reasons' => $reasons, 'can_override' => $canOverride]
             ), 422);
         }
 
@@ -788,12 +800,14 @@ class FacilityController extends APIController
             $visitor->facility = $facility->id;
             $visitor->save();
 
+            $overrideNote = !$checks['visiting']
+                ? " with eligibility override (failed: " . implode(", ", $failed) . ")"
+                : "";
             if (Auth::check()) {
                 log_action($user->cid, "User added to {$facility->id} visiting roster by " . Auth::user()->fullname()
-                    . " (" . Auth::user()->cid . ")"
-                    . (!$checks['visiting'] ? " with eligibility override" : ""));
+                    . " (" . Auth::user()->cid . ")" . $overrideNote);
             } else {
-                log_action($user->cid, "User added to {$facility->id} visiting roster");
+                log_action($user->cid, "User added to {$facility->id} visiting roster" . $overrideNote);
             }
 
             Cache::forget("roster-$facility->id-visit");
@@ -882,7 +896,7 @@ class FacilityController extends APIController
         }
 
         $hasAPIKey = AuthHelper::validApiKeyv2($request->input('apikey', null), $id);
-        $isSeniorStaff = Auth::check() && RoleHelper::isSeniorStaff(Auth::user(), Auth::user()->facility,
+        $isSeniorStaff = Auth::check() && RoleHelper::isSeniorStaff(Auth::user(), $id,
                 false);
         $isWM = Auth::check() && RoleHelper::has(Auth::user(), $id, "WM");
 
