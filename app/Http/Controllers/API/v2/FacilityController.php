@@ -756,9 +756,29 @@ class FacilityController extends APIController
                 'needbasic' => !$checks['needbasic'],
                 'promo' => !$checks['promo'],
             ]));
+            $reasons = array_map(function ($check) use ($checks) {
+                switch ($check) {
+                    case '60days':
+                        return "Joined a visiting roster within the last 60 days"
+                            . ($checks['visitingDays'] !== null ? " ({$checks['visitingDays']} days ago)" : "");
+                    case 'hasRating':
+                        return "Must hold an S3 rating or higher";
+                    case 'hasHome':
+                        return "Must have a home facility (not ZAE or ZZI)";
+                    case '50hrs':
+                        return "Needs 50 controlling hours at the current rating"
+                            . (isset($checks['ratingHours']) ? " (has {$checks['ratingHours']})" : "");
+                    case 'needbasic':
+                        return "Needs a current (within 180 days) competency exam for their rating";
+                    case 'promo':
+                        return "Promoted within the last 90 days"
+                            . (isset($checks['promoDays']) ? " ({$checks['promoDays']} days ago)" : "");
+                }
+                return $check;
+            }, $failed);
             return response()->api(array_merge(
-                generate_error("User is not eligible to visit"),
-                ['failed_checks' => $failed]
+                generate_error("User is not eligible to visit: " . implode("; ", $reasons) . "."),
+                ['failed_checks' => $failed, 'reasons' => $reasons]
             ), 422);
         }
 
