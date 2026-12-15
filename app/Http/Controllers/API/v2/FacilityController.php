@@ -655,7 +655,7 @@ class FacilityController extends APIController
      * @OA\Parameter(name="id", in="query", description="Facility IATA ID", required=true, @OA\Schema(type="string")),
      * @OA\Parameter(name="cid", in="query", description="CID of controller", required=true, @OA\Schema
      * (type="integer")),
-     * @OA\Parameter(name="checklist_override", in="formData", description="1 to add the controller even if they
+     * @OA\Parameter(name="checklist_override", in="query", description="1 to add the controller even if they
      * fail the visiting eligibility checklist. Allowed for the facility's ATM/DATM/WM, its API key, and VATUSA
      * staff; the override and the failed checks are logged.", required=false, @OA\Schema(type="boolean")),
      * @OA\Response(
